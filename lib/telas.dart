@@ -771,7 +771,8 @@ class _TelaMaquinaState extends State<TelaMaquina> {
       cliente = SSHClient(socket,
           username: 'root', onPasswordRequest: () => senhaFinal);
       final saida = await cliente.run(
-          r'batocera-info; echo "Versão do Batocera: $(batocera-version)"; echo "Tempo ligado: $(cut -d. -f1 /proc/uptime)"');
+          r'[ -S /var/run/sway-ipc.0.sock ] && export SWAYSOCK=/var/run/sway-ipc.0.sock WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/var/run; batocera-info; echo "Versão do Batocera: $(batocera-version)"; echo "Tempo ligado: $(cut -d. -f1 /proc/uptime)"',
+          stderr: false);
       final texto = utf8.decode(saida);
       await _storage.write(key: _chave, value: senhaFinal);
 
@@ -784,9 +785,16 @@ class _TelaMaquinaState extends State<TelaMaquina> {
         }
         final i = l.indexOf(':');
         if (i <= 0) continue;
-                final k = l.substring(0, i).trim();
+        final k = l.substring(0, i).trim();
         var v = l.substring(i + 1).trim();
         if (v.isEmpty) continue;
+        // ignora mensagens de erro e linhas que não são "campo: valor"
+        if (l.contains('[ERROR]') || !RegExp(r'^[A-Za-z]').hasMatch(k)) continue;
+        // ignora valores que só trazem a unidade (ex.: "Hz")
+        if ((k == 'Display Refresh Rate' || k == 'Display Resolution') &&
+            !RegExp(r'\d').hasMatch(v)) {
+          continue;
+        }
         if (k == 'Tempo ligado') {
           final seg = int.tryParse(v);
           if (seg == null) continue;

@@ -6,6 +6,19 @@ An unofficial Android app that finds Batocera machines on your local network, sh
 
 > **Not affiliated with the Batocera team.** "Batocera" is the name of an independent open-source project. This app only talks to the Batocera services that already exist on your machine.
 
+<p>
+  <img src="docs/screenshots/01-descoberta.png" width="200">
+  <img src="docs/screenshots/02-sistemas.png" width="200">
+  <img src="docs/screenshots/03-jogo-com-manual.png" width="200">
+  <img src="docs/screenshots/04-jogo-sem-manual.png" width="200">
+</p>
+<p>
+  <img src="docs/screenshots/05-buscar-manual.png" width="200">
+  <img src="docs/screenshots/06-lista-jogos.png" width="200">
+  <img src="docs/screenshots/07-maquina-pc.png" width="200">
+  <img src="docs/screenshots/08-maquina-pi.png" width="200">
+</p>
+
 ## Features
 
 - Automatic discovery of Batocera machines on the local Wi-Fi (or connect by IP).
