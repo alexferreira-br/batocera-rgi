@@ -316,7 +316,7 @@ class _GradeSistemas extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Align(
             alignment: Alignment.centerLeft,
-            child: Text('Nenhum jogo em execução. Escolha um sistema:'),
+            child: Text('Escolha um sistema:'),
           ),
         ),
         Expanded(
@@ -703,6 +703,12 @@ class _TelaMaquinaState extends State<TelaMaquina> {
     'Wireless Controller': 'Controle sem fio',
     'Versão do Batocera': 'Versão do Batocera',
     'Tempo ligado': 'Tempo ligado',
+	'CPU Model': 'Processador',
+    'CPU Features': 'Recursos da CPU',
+    'CPU X86-64 version': 'Nível x86-64',
+    'Display Server': 'Servidor gráfico',
+    'Display Compositor': 'Compositor',
+    'Display Output': 'Saída de vídeo',
   };
 
   String get _chave => 'ssh_${widget.host.ip}';
@@ -765,7 +771,7 @@ class _TelaMaquinaState extends State<TelaMaquina> {
       cliente = SSHClient(socket,
           username: 'root', onPasswordRequest: () => senhaFinal);
       final saida = await cliente.run(
-          r'batocera-info; echo "Versão do Batocera: $(batocera-version)"; echo "Tempo ligado: $(uptime -p)"');
+          r'batocera-info; echo "Versão do Batocera: $(batocera-version)"; echo "Tempo ligado: $(cut -d. -f1 /proc/uptime)"');
       final texto = utf8.decode(saida);
       await _storage.write(key: _chave, value: senhaFinal);
 
@@ -778,9 +784,21 @@ class _TelaMaquinaState extends State<TelaMaquina> {
         }
         final i = l.indexOf(':');
         if (i <= 0) continue;
-        final k = l.substring(0, i).trim();
-        final v = l.substring(i + 1).trim();
+                final k = l.substring(0, i).trim();
+        var v = l.substring(i + 1).trim();
         if (v.isEmpty) continue;
+        if (k == 'Tempo ligado') {
+          final seg = int.tryParse(v);
+          if (seg == null) continue;
+          final d = seg ~/ 86400;
+          final h = (seg % 86400) ~/ 3600;
+          final m = (seg % 3600) ~/ 60;
+          v = [
+            if (d > 0) '${d}d',
+            if (d > 0 || h > 0) '${h}h',
+            '${m}min',
+          ].join(' ');
+        }
         lista.add(MapEntry(_nomes[k] ?? k, v));
       }
       if (!mounted) return;
