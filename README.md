@@ -28,6 +28,7 @@ An unofficial Android app that finds Batocera machines on your local network, sh
 - Open the game manual (PDF) straight from the Batocera. The manual button only shows when the file really exists.
 - When there is no local manual, the app offers a list of online sources and opens the search in your browser.
 - "Machine" screen with model, CPU, temperature, memory, resolution, free space, IP, Batocera version and uptime.
+- Image carousel on the game sheet (Game, Logo and Poster); long-press an image to save it to your gallery
 
 ## Requirements
 
@@ -91,6 +92,7 @@ App Android **não oficial** que encontra máquinas Batocera na rede local, most
 - Abre o manual (PDF) direto do Batocera. O botão só aparece quando o arquivo existe de fato.
 - Sem manual local, o app oferece uma lista de fontes online e abre a busca no navegador.
 - Tela "Máquina" com modelo, CPU, temperatura, memória, resolução, espaço livre, IP, versão do Batocera e tempo ligado.
+- Carrossel de imagens na ficha do jogo (Game, Logo e Poster); toque e segure numa imagem para salvá-la na galeria
 
 ### Requisitos
 

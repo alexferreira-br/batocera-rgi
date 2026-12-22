@@ -1,14 +1,17 @@
 import 'dart:convert';
 import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
 import 'main.dart';
+import 'dart:io';
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/services.dart';
+import 'package:gal/gal.dart';
+import 'package:path_provider/path_provider.dart';
 
 // ---------------------------------------------------------------
 // Utilitários
@@ -208,7 +211,8 @@ class _TelaPrincipalState extends State<TelaPrincipal> {
           .cast<Map<String, dynamic>>()
           .where((x) =>
               x['visible']?.toString() != 'false' &&
-              ((x['visibleGames'] as num?) ?? 0) > 0)
+              ((x['visibleGames'] as num?) ?? 0) > 0 &&
+              !_sistemaOculto(x))
           .toList();
       if (!mounted) return;
       setState(() {
@@ -605,24 +609,11 @@ class _FichaJogoState extends State<FichaJogo> {
       MapEntry('Tempo jogado', _tempo(jogo['gametime'])),
     ].where((e) => e.value.isNotEmpty).toList();
 
-    final imagem = jogo['image']?.toString();
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (imagem != null)
-          Container(
-            height: 240,
-            decoration: BoxDecoration(
-              color: Colors.white10,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            padding: const EdgeInsets.all(8),
-            child: ImagemRede(
-              url: '${host.baseUrl}$imagem',
-              textoErro: 'Sem imagem',
-            ),
-          ),
+        CarrosselMidia(host: host, jogo: jogo),
         const SizedBox(height: 16),
         Text(jogo['name'].toString(),
             style: Theme.of(context).textTheme.headlineSmall),
@@ -897,4 +888,271 @@ class _TelaMaquinaState extends State<TelaMaquina> {
                 ),
     );
   }
+}
+// ---------------------------------------------------------------
+// Carrossel de imagens do jogo (image, marquee, thumbnail)
+// ---------------------------------------------------------------
+
+String? _extensao(Uint8List b) {
+  if (b.length < 12) return null;
+  if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) {
+    return 'png';
+  }
+  if (b[0] == 0xFF && b[1] == 0xD8) return 'jpg';
+  if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) return 'gif';
+  if (b[0] == 0x52 &&
+      b[1] == 0x49 &&
+      b[2] == 0x46 &&
+      b[3] == 0x46 &&
+      b[8] == 0x57 &&
+      b[9] == 0x45 &&
+      b[10] == 0x42 &&
+      b[11] == 0x50) {
+    return 'webp';
+  }
+  final ini = String.fromCharCodes(b.take(400));
+  if (ini.contains('<svg')) return 'svg';
+  return null;
+}
+
+String _nomeArquivo(String s) {
+  final l = s
+      .replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
+  return l.isEmpty ? 'jogo' : l;
+}
+
+class _Slide {
+  final String titulo;
+  final String chave;
+  final Uint8List bytes;
+  const _Slide(this.titulo, this.chave, this.bytes);
+}
+
+class CarrosselMidia extends StatefulWidget {
+  final BatoceraHost host;
+  final Map<String, dynamic> jogo;
+  const CarrosselMidia({super.key, required this.host, required this.jogo});
+
+  @override
+  State<CarrosselMidia> createState() => _CarrosselMidiaState();
+}
+
+class _CarrosselMidiaState extends State<CarrosselMidia> {
+  late Future<List<_Slide>> _futuro;
+  final PageController _pc = PageController();
+  int _pagina = 0;
+
+  // Ordem do carrossel: troque a ordem destas linhas para mudar a sequência
+  static const _tipos = [
+    ['image', 'Game'],
+    ['marquee', 'Logo'],
+    ['thumbnail', 'Poster'],
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _futuro = _carregar();
+  }
+
+  @override
+  void dispose() {
+    _pc.dispose();
+    super.dispose();
+  }
+
+  Future<_Slide?> _baixar(String chave, String titulo) async {
+    final caminho = widget.jogo[chave];
+    if (caminho is! String || caminho.isEmpty) return null;
+    try {
+      final r = await http
+          .get(Uri.parse('${widget.host.baseUrl}$caminho'))
+          .timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200 || r.bodyBytes.isEmpty) return null;
+      if (_extensao(r.bodyBytes) == null) return null;
+      return _Slide(titulo, chave, r.bodyBytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<_Slide>> _carregar() async {
+    final r = await Future.wait([
+      for (final t in _tipos) _baixar(t[0], t[1]),
+    ]);
+    final lista = <_Slide>[];
+    for (final s in r) {
+      if (s == null) continue;
+      if (lista.any((o) => listEquals(o.bytes, s.bytes))) continue;
+      lista.add(s);
+    }
+    return lista;
+  }
+
+  Future<void> _opcoes(_Slide s) async {
+    HapticFeedback.mediumImpact();
+    final salvar = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.download),
+              title: const Text('Salvar imagem na galeria'),
+              onTap: () => Navigator.pop(ctx, true),
+            ),
+            ListTile(
+              leading: const Icon(Icons.close),
+              title: const Text('Cancelar'),
+              onTap: () => Navigator.pop(ctx, false),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (salvar == true) await _salvar(s);
+  }
+
+  Future<void> _salvar(_Slide s) async {
+    final msg = ScaffoldMessenger.of(context);
+    final ext = _extensao(s.bytes);
+    if (ext == null || ext == 'svg') {
+      msg.showSnackBar(const SnackBar(
+          content: Text('Formato não suportado para salvar na galeria.')));
+      return;
+    }
+    try {
+      if (!await Gal.hasPermission(toAlbum: true)) {
+		if (!await Gal.requestPermission(toAlbum: true)) {
+          msg.showSnackBar(const SnackBar(
+              content: Text('Sem permissão para salvar na galeria.')));
+          return;
+        }
+      }
+      final dir = await getTemporaryDirectory();
+      final nome =
+          '${_nomeArquivo(widget.jogo['name'].toString())}_${s.chave}.$ext';
+      final arq = File('${dir.path}/$nome');
+      await arq.writeAsBytes(s.bytes);
+      await Gal.putImage(arq.path, album: 'Batocera RGI');
+      try {
+        await arq.delete();
+      } catch (_) {}
+      msg.showSnackBar(const SnackBar(
+          content: Text('Imagem salva na galeria (álbum Batocera RGI).')));
+    } catch (e) {
+      msg.showSnackBar(SnackBar(content: Text('Não foi possível salvar: $e')));
+    }
+  }
+
+  Widget _imagem(_Slide s) {
+    if (_extensao(s.bytes) == 'svg') {
+      return SvgPicture.memory(s.bytes, fit: BoxFit.contain);
+    }
+    return Image.memory(
+      s.bytes,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => const Center(child: Text('Sem imagem')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final caixa = BoxDecoration(
+      color: Colors.white10,
+      borderRadius: BorderRadius.circular(12),
+    );
+    return FutureBuilder<List<_Slide>>(
+      future: _futuro,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return Container(
+            height: 240,
+            decoration: caixa,
+            child: const Center(
+                child: CircularProgressIndicator(strokeWidth: 2)),
+          );
+        }
+        final slides = snap.data ?? [];
+        if (slides.isEmpty) {
+          return Container(
+            height: 240,
+            decoration: caixa,
+            child: const Center(child: Text('Sem imagem')),
+          );
+        }
+        return Column(
+          children: [
+            Container(
+              height: 240,
+              decoration: caixa,
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                children: [
+                  PageView.builder(
+                    controller: _pc,
+                    itemCount: slides.length,
+                    onPageChanged: (i) => setState(() => _pagina = i),
+                    itemBuilder: (context, i) => GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onLongPress: () => _opcoes(slides[i]),
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: _imagem(slides[i]),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 10,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(slides[_pagina].titulo,
+                          style: const TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (slides.length > 1)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < slides.length; i++)
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: i == _pagina ? 18 : 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: i == _pagina ? Colors.white : Colors.white30,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                ],
+              ),
+            const SizedBox(height: 4),
+            const Text('Toque e segure na imagem para salvar',
+                style: TextStyle(fontSize: 12, color: Colors.white54)),
+          ],
+        );
+      },
+    );
+  }
+}
+/// Sistemas que não devem aparecer na grade
+bool _sistemaOculto(Map<String, dynamic> s) {
+  final nome = (s['name'] ?? '').toString().toLowerCase();
+  final completo = (s['fullname'] ?? '').toString().toLowerCase();
+  return nome == 'imageviewer' ||
+      nome.contains('imageviewer') ||
+      completo.contains('Screenshots');
 }
