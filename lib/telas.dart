@@ -21,7 +21,7 @@ Future<dynamic> apiGet(BatoceraHost host, String caminho) async {
   final r = await http
       .get(Uri.parse('${host.baseUrl}$caminho'))
       .timeout(const Duration(seconds: 20));
-  return jsonDecode(utf8.decode(r.bodyBytes));
+  return jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true));
 }
 
 String _ano(dynamic v) {
@@ -194,8 +194,15 @@ class _TelaPrincipalState extends State<TelaPrincipal> {
   }
 
   Future<Map<String, dynamic>?> _lerJogo() async {
-    final j = await apiGet(widget.host, '/runningGame');
-    if (j is Map<String, dynamic> && j.containsKey('id')) return j;
+    final r = await http
+        .get(Uri.parse('${widget.host.baseUrl}/runningGame'))
+        .timeout(const Duration(seconds: 20));
+    try {
+      final j = jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true));
+      if (j is Map<String, dynamic> && j.containsKey('id')) return j;
+    } catch (_) {
+      // texto simples (ex.: "201 NO GAME RUNNING"): nenhum jogo em execução
+    }
     return null;
   }
 
@@ -286,7 +293,23 @@ class _TelaPrincipalState extends State<TelaPrincipal> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.host.ip),
+        title: FutureBuilder<String?>(
+          future: nomeDaMaquina(widget.host.ip),
+          builder: (context, snap) {
+            final nome = snap.data ?? '';
+            if (nome.isEmpty) return Text(widget.host.ip);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(nome, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(widget.host.ip,
+                    style: const TextStyle(
+                        fontSize: 12, color: Colors.white60)),
+              ],
+            );
+          },
+        ),
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _carregar),
         ],
@@ -301,7 +324,9 @@ class _TelaPrincipalState extends State<TelaPrincipal> {
                 context,
                 MaterialPageRoute(
                     builder: (_) => TelaMaquina(host: widget.host)),
-              ),
+              ).then((_) {
+                if (mounted) setState(() {});
+              }),
             ),
     );
   }
@@ -678,6 +703,7 @@ class _TelaMaquinaState extends State<TelaMaquina> {
 
   static const _nomes = <String, String>{
     'Model': 'Modelo',
+	'Hostname': 'Nome da máquina',
     'System': 'Sistema',
     'Architecture': 'Arquitetura',
     'Board': 'Placa',
@@ -762,7 +788,7 @@ class _TelaMaquinaState extends State<TelaMaquina> {
       cliente = SSHClient(socket,
           username: 'root', onPasswordRequest: () => senhaFinal);
       final saida = await cliente.run(
-          r'[ -S /var/run/sway-ipc.0.sock ] && export SWAYSOCK=/var/run/sway-ipc.0.sock WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/var/run; batocera-info; echo "Versão do Batocera: $(batocera-version)"; echo "Tempo ligado: $(cut -d. -f1 /proc/uptime)"',
+          r'[ -S /var/run/sway-ipc.0.sock ] && export SWAYSOCK=/var/run/sway-ipc.0.sock WAYLAND_DISPLAY=wayland-1 XDG_RUNTIME_DIR=/var/run; echo "Hostname: $(hostname)"; batocera-info; echo "Versão do Batocera: $(batocera-version)"; echo "Tempo ligado: $(cut -d. -f1 /proc/uptime)"',
           stderr: false);
       final texto = utf8.decode(saida);
       await _storage.write(key: _chave, value: senhaFinal);
@@ -779,6 +805,7 @@ class _TelaMaquinaState extends State<TelaMaquina> {
         final k = l.substring(0, i).trim();
         var v = l.substring(i + 1).trim();
         if (v.isEmpty) continue;
+        if (k == 'Hostname') registrarNomeDaMaquina(widget.host.ip, v);
         // ignora mensagens de erro e linhas que não são "campo: valor"
         if (l.contains('[ERROR]') || !RegExp(r'^[A-Za-z]').hasMatch(k)) continue;
         // ignora valores que só trazem a unidade (ex.: "Hz")
