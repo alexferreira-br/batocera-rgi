@@ -36,20 +36,68 @@ class BatoceraHost {
   String get baseUrl => 'http://$ip:$kPorta';
 }
 
-/// Retorna os prefixos de rede do aparelho, ex.: "192.168.68"
-Future<List<String>> prefixosDeRede() async {
-  final prefixos = <String>{};
-  final interfaces =
-      await NetworkInterface.list(type: InternetAddressType.IPv4);
+/// Situação da conexão do aparelho
+enum SituacaoRede { wifi, soMovel, semRede }
+
+class InfoRede {
+  final SituacaoRede situacao;
+  final List<String> prefixosWifi;
+  const InfoRede(this.situacao, this.prefixosWifi);
+}
+
+/// No Android, o Wi-Fi aparece como "wlan0" (ou "wlan1"...)
+bool _ehInterfaceWifi(String nome) =>
+    RegExp(r'^wlan\d*$').hasMatch(nome.toLowerCase());
+
+/// Nomes que o Android usa para os dados móveis (rmnet0, rmnet_data0, ccmni0...)
+bool _ehInterfaceMovel(String nome) => RegExp(
+        r'^(v4-)?(rmnet|ccmni|pdp|ppp|wwan|ccinet|seth)',
+        caseSensitive: false)
+    .hasMatch(nome);
+
+/// Lê as conexões do aparelho. Só o Wi-Fi conta para a busca.
+/// Só diz "dados móveis" quando reconhece uma interface de operadora.
+Future<InfoRede> lerRede() async {
+  final wifi = <String>{};
+  var movel = false;
+  final interfaces = await NetworkInterface.list(
+      includeLoopback: false, includeLinkLocal: false);
   for (final iface in interfaces) {
     for (final addr in iface.addresses) {
-      final p = addr.address.split('.');
-      if (p.length == 4 && !addr.isLoopback) {
-        prefixos.add('${p[0]}.${p[1]}.${p[2]}');
+      if (addr.isLoopback || addr.isLinkLocal) continue;
+      if (_ehInterfaceWifi(iface.name)) {
+        if (addr.type == InternetAddressType.IPv4) {
+          final p = addr.address.split('.');
+          if (p.length == 4) wifi.add('${p[0]}.${p[1]}.${p[2]}');
+        }
+      } else if (_ehInterfaceMovel(iface.name)) {
+        movel = true;
       }
     }
   }
-  return prefixos.toList();
+  if (wifi.isNotEmpty) return InfoRede(SituacaoRede.wifi, wifi.toList());
+  return InfoRede(movel ? SituacaoRede.soMovel : SituacaoRede.semRede, []);
+}
+
+/// Confere se o texto é um endereço IPv4 válido (ex.: 192.168.68.126)
+bool ipValido(String ip) {
+  final m = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$')
+      .firstMatch(ip);
+  if (m == null) return false;
+  for (var i = 1; i <= 4; i++) {
+    if (int.parse(m.group(i)!) > 255) return false;
+  }
+  return true;
+}
+
+/// Aceita só endereços de rede local (privados): 10.x, 172.16-31.x e 192.168.x
+bool ipDeRedeLocal(String ip) {
+  if (!ipValido(ip)) return false;
+  final o = ip.split('.').map(int.parse).toList();
+  if (o[0] == 10) return true;
+  if (o[0] == 192 && o[1] == 168) return true;
+  if (o[0] == 172 && o[1] >= 16 && o[1] <= 31) return true;
+  return false;
 }
 
 /// Diz se a resposta de /runningGame vem de um Batocera.
@@ -264,8 +312,22 @@ class _TelaDescobertaState extends State<TelaDescoberta> {
     setState(() {
       _buscando = true;
       _achados.clear();
-      _status = 'Procurando na rede...';
+      _status = 'Buscando na rede...';
     });
+
+    // 0) A busca só acontece no Wi-Fi
+    final rede = await lerRede();
+    if (rede.situacao != SituacaoRede.wifi) {
+      if (!mounted) return;
+      setState(() {
+        _buscando = false;
+        _status = 'Para fazer a busca, é necessário que o aparelho esteja '
+            'conectado a uma rede Wi-Fi local. Conecte-o ao Wi-Fi e toque no '
+            'ícone de atualizar (seta circular), no canto superior direito, '
+            'para refazer a busca.';
+      });
+      return;
+    }
 
     // 1) IPs que já funcionaram antes
     final p = await SharedPreferences.getInstance();
@@ -275,17 +337,11 @@ class _TelaDescobertaState extends State<TelaDescoberta> {
       if (h != null && mounted) setState(() => _achados.add(h));
     }
 
-    // 2) Varredura da rede
-    final prefixos = await prefixosDeRede();
-    if (prefixos.isEmpty) {
-      setState(() {
-        _buscando = false;
-        _status = 'Nenhuma rede encontrada. O celular está no Wi-Fi?';
-      });
-      return;
-    }
+    // 2) Busca na rede Wi-Fi
+    final prefixos = rede.prefixosWifi;
     if (mounted) {
-      setState(() => _status = 'Varrendo: ${prefixos.join(", ")}');
+      setState(() => _status =
+          'Buscando em: ${prefixos.map((e) => "$e.x").join(", ")}');
     }
 
     for (final prefixo in prefixos) {
@@ -317,6 +373,31 @@ class _TelaDescobertaState extends State<TelaDescoberta> {
   Future<void> _conectarManual() async {
     final ip = _ipManual.text.trim();
     if (ip.isEmpty) return;
+
+    if (!ipValido(ip)) {
+      setState(() => _status =
+          'Digite um endereço IP válido, por exemplo 192.168.68.126.');
+      return;
+    }
+    if (!ipDeRedeLocal(ip)) {
+      setState(() => _status =
+          'O endereço $ip não é de uma rede local. Digite o IP do Batocera '
+          'na sua rede, que começa com 192.168, 10 ou 172.16 a 172.31.');
+      return;
+    }
+
+    setState(() => _status = 'Verificando a rede...');
+    final rede = await lerRede();
+    if (!mounted) return;
+    if (rede.situacao != SituacaoRede.wifi) {
+      setState(() {
+        _status = 'Para conectar, é necessário que o aparelho esteja '
+            'conectado a uma rede Wi-Fi local. Conecte-o ao Wi-Fi e tente '
+            'de novo.';
+      });
+      return;
+    }
+
     setState(() => _status = 'Testando $ip...');
     final h = await testarIp(ip, manual: true);
     if (!mounted) return;
@@ -397,6 +478,10 @@ class _TelaDescobertaState extends State<TelaDescoberta> {
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'IP manual (ex.: 192.168.68.126)',
+                      labelStyle: TextStyle(fontSize: 13),
+                      floatingLabelStyle: TextStyle(fontSize: 16),
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 16),
                       border: OutlineInputBorder(),
                     ),
                   ),

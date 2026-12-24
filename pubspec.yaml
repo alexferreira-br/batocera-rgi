@@ -1,7 +1,7 @@
 name: batocera_remote
 description: "Aplicativo para consultar jogos e manuais do Batocera na rede local."
 publish_to: 'none'
-version: 1.2.0+3
+version: 1.2.1+4
 
 environment:
   sdk: ^3.5.0
